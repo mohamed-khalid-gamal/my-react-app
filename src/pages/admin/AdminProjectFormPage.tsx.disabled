@@ -1,0 +1,929 @@
+/**
+ * Admin Project Form Page
+ * Create or edit projects
+ */
+
+import React, { useState, useEffect } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { projectsApi } from '../../api/projectsApi';
+import { 
+  ProjectDto, 
+  CreateProjectFormRequestDto, 
+  UpdateProjectFormRequestDto, 
+  ProjectStatus 
+} from '../../types/api';
+
+export const AdminProjectFormPage: React.FC = () => {
+  const navigate = useNavigate();
+  const { id } = useParams<{ id: string }>();
+  const isEdit = !!id;
+
+  const [formData, setFormData] = useState<CreateProjectFormRequestDto>({
+    name: '',
+    description: '',
+    status: ProjectStatus.Current,
+    companyUrl: '',
+    googleMapsUrl: '',
+    location: '',
+    propertyType: '',
+    totalUnits: undefined,
+    projectArea: undefined,
+    priceStart: undefined,
+    priceEnd: undefined,
+    priceCurrency: 'EGP',
+    technologiesUsed: '',
+    projectUrl: '',
+    githubUrl: '',
+    startDate: '',
+    endDate: '',
+    client: '',
+    budget: undefined,
+    isPublished: true,
+    sortOrder: 0,
+    isFeatured: false
+  });
+
+  const [isLoading, setIsLoading] = useState(false);
+  const [isLoadingProject, setIsLoadingProject] = useState(isEdit);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  // File states
+  const [mainImage, setMainImage] = useState<File | null>(null);
+  const [mainVideo, setMainVideo] = useState<File | null>(null);
+  const [additionalImages, setAdditionalImages] = useState<File[]>([]);
+  const [additionalVideos, setAdditionalVideos] = useState<File[]>([]);
+
+  useEffect(() => {
+    if (isEdit && id) {
+      const fetchProject = async () => {
+        try {
+          const response = await projectsApi.getProject(id);
+          if (response.ok && response.data) {
+            const project = response.data;
+            setFormData({
+              name: project.name,
+              description: project.description,
+              status: project.status,
+              companyUrl: project.companyUrl || '',
+              googleMapsUrl: project.googleMapsUrl || '',
+              location: project.location || '',
+              propertyType: project.propertyType || '',
+              totalUnits: project.totalUnits || undefined,
+              projectArea: project.projectArea || undefined,
+              priceStart: project.priceStart || undefined,
+              priceEnd: project.priceEnd || undefined,
+              priceCurrency: project.priceCurrency || 'EGP',
+              technologiesUsed: project.technologiesUsed || '',
+              projectUrl: project.projectUrl || '',
+              githubUrl: project.githubUrl || '',
+              startDate: project.startDate || '',
+              endDate: project.endDate || '',
+              client: project.client || '',
+              budget: project.budget || undefined,
+              isPublished: project.isPublished,
+              sortOrder: project.sortOrder,
+              isFeatured: project.isFeatured
+            });
+          } else {
+            setError(response.error?.message || 'Failed to fetch project');
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Failed to fetch project');
+        } finally {
+          setIsLoadingProject(false);
+        }
+      };
+
+      fetchProject();
+    }
+  }, [isEdit, id]);
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
+    const { name, value, type } = e.target;
+    
+    if (type === 'checkbox') {
+      const checked = (e.target as HTMLInputElement).checked;
+      setFormData(prev => ({ ...prev, [name]: checked }));
+    } else if (type === 'number') {
+      const numValue = value === '' ? undefined : Number(value);
+      setFormData(prev => ({ ...prev, [name]: numValue }));
+    } else {
+      setFormData(prev => ({ ...prev, [name]: value }));
+    }
+    
+    if (error) setError(null);
+    if (success) setSuccess(null);
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, type: 'mainImage' | 'mainVideo' | 'additionalImages' | 'additionalVideos') => {
+    const files = e.target.files;
+    if (!files) return;
+
+    switch (type) {
+      case 'mainImage':
+        setMainImage(files[0] || null);
+        break;
+      case 'mainVideo':
+        setMainVideo(files[0] || null);
+        break;
+      case 'additionalImages':
+        setAdditionalImages(Array.from(files));
+        break;
+      case 'additionalVideos':
+        setAdditionalVideos(Array.from(files));
+        break;
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setError(null);
+    setSuccess(null);
+
+    try {
+      const submitData = {
+        ...formData,
+        mainImage,
+        mainVideo,
+        additionalImages,
+        additionalVideos
+      };
+
+      let response;
+      if (isEdit && id) {
+        response = await projectsApi.updateProject(id, submitData as UpdateProjectFormRequestDto);
+      } else {
+        response = await projectsApi.createProject(submitData);
+      }
+
+      if (response.ok) {
+        setSuccess(isEdit ? 'Project updated successfully!' : 'Project created successfully!');
+        setTimeout(() => {
+          navigate('/admin/projects');
+        }, 1500);
+      } else {
+        setError(response.error?.message || `Failed to ${isEdit ? 'update' : 'create'} project`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Failed to ${isEdit ? 'update' : 'create'} project`);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  if (isLoadingProject) {
+    return (
+      <div style={{
+        minHeight: '100vh',
+        background: 'linear-gradient(135deg, #0f1115 0%, #1a1a1a 100%)',
+        display: 'flex',
+        justifyContent: 'center',
+        alignItems: 'center'
+      }}>
+        <div style={{ color: '#d4af37', fontSize: '18px' }}>Loading project...</div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{
+      minHeight: '100vh',
+      background: 'linear-gradient(135deg, #0f1115 0%, #1a1a1a 100%)',
+      color: '#ffffff',
+      padding: '40px 20px'
+    }}>
+      <div style={{ maxWidth: '800px', margin: '0 auto' }}>
+        {/* Header */}
+        <div style={{ marginBottom: '30px' }}>
+          <h1 style={{
+            fontSize: '2.5rem',
+            fontWeight: '700',
+            color: '#d4af37',
+            marginBottom: '10px',
+            fontFamily: 'var(--font-serif)'
+          }}>
+            {isEdit ? 'Edit Project' : 'Create New Project'}
+          </h1>
+          <p style={{ color: '#cccccc', fontSize: '1.1rem' }}>
+            {isEdit ? 'Update project information' : 'Add a new project to the portfolio'}
+          </p>
+        </div>
+
+        {/* Messages */}
+        {error && (
+          <div style={{
+            background: 'rgba(220, 38, 38, 0.1)',
+            border: '1px solid rgba(220, 38, 38, 0.3)',
+            borderRadius: '8px',
+            padding: '12px',
+            marginBottom: '20px',
+            color: '#fca5a5',
+            fontSize: '14px'
+          }}>
+            {error}
+          </div>
+        )}
+
+        {success && (
+          <div style={{
+            background: 'rgba(16, 185, 129, 0.1)',
+            border: '1px solid rgba(16, 185, 129, 0.3)',
+            borderRadius: '8px',
+            padding: '12px',
+            marginBottom: '20px',
+            color: '#6ee7b7',
+            fontSize: '14px'
+          }}>
+            {success}
+          </div>
+        )}
+
+        {/* Form */}
+        <form onSubmit={handleSubmit} style={{
+          background: 'rgba(255, 255, 255, 0.05)',
+          backdropFilter: 'blur(10px)',
+          borderRadius: '15px',
+          padding: '30px',
+          border: '1px solid rgba(255, 255, 255, 0.1)'
+        }}>
+          {/* Basic Information */}
+          <div style={{ marginBottom: '30px' }}>
+            <h3 style={{
+              fontSize: '1.3rem',
+              fontWeight: '600',
+              color: '#d4af37',
+              marginBottom: '20px'
+            }}>
+              Basic Information
+            </h3>
+            
+            <div style={{ display: 'grid', gap: '20px' }}>
+              <div>
+                <label style={{
+                  display: 'block',
+                  color: '#ffffff',
+                  marginBottom: '8px',
+                  fontSize: '14px',
+                  fontWeight: '500'
+                }}>
+                  Project Name *
+                </label>
+                <input
+                  type="text"
+                  name="name"
+                  value={formData.name}
+                  onChange={handleInputChange}
+                  required
+                  style={{
+                    width: '100%',
+                    padding: '12px 16px',
+                    background: 'rgba(255, 255, 255, 0.1)',
+                    border: '1px solid rgba(255, 255, 255, 0.2)',
+                    borderRadius: '8px',
+                    color: '#ffffff',
+                    fontSize: '16px'
+                  }}
+                />
+              </div>
+
+              <div>
+                <label style={{
+                  display: 'block',
+                  color: '#ffffff',
+                  marginBottom: '8px',
+                  fontSize: '14px',
+                  fontWeight: '500'
+                }}>
+                  Description *
+                </label>
+                <textarea
+                  name="description"
+                  value={formData.description}
+                  onChange={handleInputChange}
+                  required
+                  rows={4}
+                  style={{
+                    width: '100%',
+                    padding: '12px 16px',
+                    background: 'rgba(255, 255, 255, 0.1)',
+                    border: '1px solid rgba(255, 255, 255, 0.2)',
+                    borderRadius: '8px',
+                    color: '#ffffff',
+                    fontSize: '16px',
+                    resize: 'vertical'
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+                <div>
+                  <label style={{
+                    display: 'block',
+                    color: '#ffffff',
+                    marginBottom: '8px',
+                    fontSize: '14px',
+                    fontWeight: '500'
+                  }}>
+                    Status *
+                  </label>
+                  <select
+                    name="status"
+                    value={formData.status}
+                    onChange={handleInputChange}
+                    required
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      border: '1px solid rgba(255, 255, 255, 0.2)',
+                      borderRadius: '8px',
+                      color: '#ffffff',
+                      fontSize: '16px'
+                    }}
+                  >
+                    <option value={ProjectStatus.Current}>Current</option>
+                    <option value={ProjectStatus.Future}>Future</option>
+                    <option value={ProjectStatus.Past}>Past</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{
+                    display: 'block',
+                    color: '#ffffff',
+                    marginBottom: '8px',
+                    fontSize: '14px',
+                    fontWeight: '500'
+                  }}>
+                    Client
+                  </label>
+                  <input
+                    type="text"
+                    name="client"
+                    value={formData.client}
+                    onChange={handleInputChange}
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      border: '1px solid rgba(255, 255, 255, 0.2)',
+                      borderRadius: '8px',
+                      color: '#ffffff',
+                      fontSize: '16px'
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Location & Property Details */}
+          <div style={{ marginBottom: '30px' }}>
+            <h3 style={{
+              fontSize: '1.3rem',
+              fontWeight: '600',
+              color: '#d4af37',
+              marginBottom: '20px'
+            }}>
+              Location & Property Details
+            </h3>
+            
+            <div style={{ display: 'grid', gap: '20px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+                <div>
+                  <label style={{
+                    display: 'block',
+                    color: '#ffffff',
+                    marginBottom: '8px',
+                    fontSize: '14px',
+                    fontWeight: '500'
+                  }}>
+                    Location
+                  </label>
+                  <input
+                    type="text"
+                    name="location"
+                    value={formData.location}
+                    onChange={handleInputChange}
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      border: '1px solid rgba(255, 255, 255, 0.2)',
+                      borderRadius: '8px',
+                      color: '#ffffff',
+                      fontSize: '16px'
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{
+                    display: 'block',
+                    color: '#ffffff',
+                    marginBottom: '8px',
+                    fontSize: '14px',
+                    fontWeight: '500'
+                  }}>
+                    Property Type
+                  </label>
+                  <input
+                    type="text"
+                    name="propertyType"
+                    value={formData.propertyType}
+                    onChange={handleInputChange}
+                    placeholder="e.g., Residential, Commercial"
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      border: '1px solid rgba(255, 255, 255, 0.2)',
+                      borderRadius: '8px',
+                      color: '#ffffff',
+                      fontSize: '16px'
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label style={{
+                  display: 'block',
+                  color: '#ffffff',
+                  marginBottom: '8px',
+                  fontSize: '14px',
+                  fontWeight: '500'
+                }}>
+                  Google Maps URL
+                </label>
+                <input
+                  type="url"
+                  name="googleMapsUrl"
+                  value={formData.googleMapsUrl}
+                  onChange={handleInputChange}
+                  placeholder="https://maps.google.com/..."
+                  style={{
+                    width: '100%',
+                    padding: '12px 16px',
+                    background: 'rgba(255, 255, 255, 0.1)',
+                    border: '1px solid rgba(255, 255, 255, 0.2)',
+                    borderRadius: '8px',
+                    color: '#ffffff',
+                    fontSize: '16px'
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+                <div>
+                  <label style={{
+                    display: 'block',
+                    color: '#ffffff',
+                    marginBottom: '8px',
+                    fontSize: '14px',
+                    fontWeight: '500'
+                  }}>
+                    Project Area (m²)
+                  </label>
+                  <input
+                    type="number"
+                    name="projectArea"
+                    value={formData.projectArea || ''}
+                    onChange={handleInputChange}
+                    min="0"
+                    step="0.01"
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      border: '1px solid rgba(255, 255, 255, 0.2)',
+                      borderRadius: '8px',
+                      color: '#ffffff',
+                      fontSize: '16px'
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{
+                    display: 'block',
+                    color: '#ffffff',
+                    marginBottom: '8px',
+                    fontSize: '14px',
+                    fontWeight: '500'
+                  }}>
+                    Total Units
+                  </label>
+                  <input
+                    type="number"
+                    name="totalUnits"
+                    value={formData.totalUnits || ''}
+                    onChange={handleInputChange}
+                    min="0"
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      border: '1px solid rgba(255, 255, 255, 0.2)',
+                      borderRadius: '8px',
+                      color: '#ffffff',
+                      fontSize: '16px'
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Dates & Pricing */}
+          <div style={{ marginBottom: '30px' }}>
+            <h3 style={{
+              fontSize: '1.3rem',
+              fontWeight: '600',
+              color: '#d4af37',
+              marginBottom: '20px'
+            }}>
+              Dates & Pricing
+            </h3>
+            
+            <div style={{ display: 'grid', gap: '20px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+                <div>
+                  <label style={{
+                    display: 'block',
+                    color: '#ffffff',
+                    marginBottom: '8px',
+                    fontSize: '14px',
+                    fontWeight: '500'
+                  }}>
+                    Start Date
+                  </label>
+                  <input
+                    type="date"
+                    name="startDate"
+                    value={formData.startDate}
+                    onChange={handleInputChange}
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      border: '1px solid rgba(255, 255, 255, 0.2)',
+                      borderRadius: '8px',
+                      color: '#ffffff',
+                      fontSize: '16px'
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{
+                    display: 'block',
+                    color: '#ffffff',
+                    marginBottom: '8px',
+                    fontSize: '14px',
+                    fontWeight: '500'
+                  }}>
+                    End Date
+                  </label>
+                  <input
+                    type="date"
+                    name="endDate"
+                    value={formData.endDate}
+                    onChange={handleInputChange}
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      border: '1px solid rgba(255, 255, 255, 0.2)',
+                      borderRadius: '8px',
+                      color: '#ffffff',
+                      fontSize: '16px'
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '20px' }}>
+                <div>
+                  <label style={{
+                    display: 'block',
+                    color: '#ffffff',
+                    marginBottom: '8px',
+                    fontSize: '14px',
+                    fontWeight: '500'
+                  }}>
+                    Price Start
+                  </label>
+                  <input
+                    type="number"
+                    name="priceStart"
+                    value={formData.priceStart || ''}
+                    onChange={handleInputChange}
+                    min="0"
+                    step="0.01"
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      border: '1px solid rgba(255, 255, 255, 0.2)',
+                      borderRadius: '8px',
+                      color: '#ffffff',
+                      fontSize: '16px'
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{
+                    display: 'block',
+                    color: '#ffffff',
+                    marginBottom: '8px',
+                    fontSize: '14px',
+                    fontWeight: '500'
+                  }}>
+                    Price End
+                  </label>
+                  <input
+                    type="number"
+                    name="priceEnd"
+                    value={formData.priceEnd || ''}
+                    onChange={handleInputChange}
+                    min="0"
+                    step="0.01"
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      border: '1px solid rgba(255, 255, 255, 0.2)',
+                      borderRadius: '8px',
+                      color: '#ffffff',
+                      fontSize: '16px'
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{
+                    display: 'block',
+                    color: '#ffffff',
+                    marginBottom: '8px',
+                    fontSize: '14px',
+                    fontWeight: '500'
+                  }}>
+                    Currency
+                  </label>
+                  <select
+                    name="priceCurrency"
+                    value={formData.priceCurrency}
+                    onChange={handleInputChange}
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      border: '1px solid rgba(255, 255, 255, 0.2)',
+                      borderRadius: '8px',
+                      color: '#ffffff',
+                      fontSize: '16px'
+                    }}
+                  >
+                    <option value="EGP">EGP</option>
+                    <option value="USD">USD</option>
+                    <option value="EUR">EUR</option>
+                    <option value="GBP">GBP</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Media Upload */}
+          <div style={{ marginBottom: '30px' }}>
+            <h3 style={{
+              fontSize: '1.3rem',
+              fontWeight: '600',
+              color: '#d4af37',
+              marginBottom: '20px'
+            }}>
+              Media Files
+            </h3>
+            
+            <div style={{ display: 'grid', gap: '20px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+                <div>
+                  <label style={{
+                    display: 'block',
+                    color: '#ffffff',
+                    marginBottom: '8px',
+                    fontSize: '14px',
+                    fontWeight: '500'
+                  }}>
+                    Main Image
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleFileChange(e, 'mainImage')}
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      border: '1px solid rgba(255, 255, 255, 0.2)',
+                      borderRadius: '8px',
+                      color: '#ffffff',
+                      fontSize: '16px'
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{
+                    display: 'block',
+                    color: '#ffffff',
+                    marginBottom: '8px',
+                    fontSize: '14px',
+                    fontWeight: '500'
+                  }}>
+                    Main Video
+                  </label>
+                  <input
+                    type="file"
+                    accept="video/*"
+                    onChange={(e) => handleFileChange(e, 'mainVideo')}
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      border: '1px solid rgba(255, 255, 255, 0.2)',
+                      borderRadius: '8px',
+                      color: '#ffffff',
+                      fontSize: '16px'
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+                <div>
+                  <label style={{
+                    display: 'block',
+                    color: '#ffffff',
+                    marginBottom: '8px',
+                    fontSize: '14px',
+                    fontWeight: '500'
+                  }}>
+                    Additional Images
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={(e) => handleFileChange(e, 'additionalImages')}
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      border: '1px solid rgba(255, 255, 255, 0.2)',
+                      borderRadius: '8px',
+                      color: '#ffffff',
+                      fontSize: '16px'
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{
+                    display: 'block',
+                    color: '#ffffff',
+                    marginBottom: '8px',
+                    fontSize: '14px',
+                    fontWeight: '500'
+                  }}>
+                    Additional Videos
+                  </label>
+                  <input
+                    type="file"
+                    accept="video/*"
+                    multiple
+                    onChange={(e) => handleFileChange(e, 'additionalVideos')}
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      border: '1px solid rgba(255, 255, 255, 0.2)',
+                      borderRadius: '8px',
+                      color: '#ffffff',
+                      fontSize: '16px'
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Settings */}
+          <div style={{ marginBottom: '30px' }}>
+            <h3 style={{
+              fontSize: '1.3rem',
+              fontWeight: '600',
+              color: '#d4af37',
+              marginBottom: '20px'
+            }}>
+              Settings
+            </h3>
+            
+            <div style={{ display: 'flex', gap: '30px', flexWrap: 'wrap' }}>
+              <label style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                color: '#ffffff',
+                fontSize: '14px',
+                cursor: 'pointer'
+              }}>
+                <input
+                  type="checkbox"
+                  name="isPublished"
+                  checked={formData.isPublished}
+                  onChange={handleInputChange}
+                  style={{ transform: 'scale(1.2)' }}
+                />
+                Published
+              </label>
+
+              <label style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                color: '#ffffff',
+                fontSize: '14px',
+                cursor: 'pointer'
+              }}>
+                <input
+                  type="checkbox"
+                  name="isFeatured"
+                  checked={formData.isFeatured}
+                  onChange={handleInputChange}
+                  style={{ transform: 'scale(1.2)' }}
+                />
+                Featured
+              </label>
+            </div>
+          </div>
+
+          {/* Submit Buttons */}
+          <div style={{
+            display: 'flex',
+            gap: '20px',
+            justifyContent: 'flex-end'
+          }}>
+            <button
+              type="button"
+              onClick={() => navigate('/admin/projects')}
+              style={{
+                padding: '12px 24px',
+                background: 'rgba(107, 114, 128, 0.2)',
+                color: '#9ca3af',
+                border: 'none',
+                borderRadius: '8px',
+                fontSize: '16px',
+                fontWeight: '500',
+                cursor: 'pointer',
+                transition: 'all 0.2s ease'
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = 'rgba(107, 114, 128, 0.3)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = 'rgba(107, 114, 128, 0.2)';
+              }}
+            >
+              Cancel
+            </button>
+            
+            <button
+              type="submit"
+              disabled={isLoading}
+              style={{
+                padding: '12px 24px',
+                background: isLoading ? 'rgba(212, 175, 55, 0.5)' : '#d4af37',
+                color: '#000000',
+                border: 'none',
+                borderRadius: '8px',
+                fontSize: '16px',
+                fontWeight: '600',
+                cursor: isLoading ? 'not-allowed' : 'pointer',
+                transition: 'all 0.2s ease'
+              }}
+            >
+              {isLoading ? 'Saving...' : (isEdit ? 'Update Project' : 'Create Project')}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+export default AdminProjectFormPage;

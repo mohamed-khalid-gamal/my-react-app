@@ -1,0 +1,628 @@
+/**
+ * Admin Import Page
+ * Bulk import projects from CSV/XLSX files
+ */
+
+import React, { useState, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { projectsApi } from '../../api/projectsApi';
+import { SpreadsheetImporter } from '../../utils/spreadsheetImport';
+import { SpreadsheetRow, ImportPreviewResult } from '../../types/api';
+
+export const AdminImportPage: React.FC = () => {
+  const navigate = useNavigate();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<ImportPreviewResult | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [importProgress, setImportProgress] = useState({ current: 0, total: 0 });
+
+  const handleFileSelect = async (file: File) => {
+    setSelectedFile(file);
+    setError(null);
+    setSuccess(null);
+    setPreview(null);
+    setIsLoading(true);
+
+    try {
+      const data = await SpreadsheetImporter.parseFile(file);
+      const previewResult = SpreadsheetImporter.generatePreview(data);
+      setPreview(previewResult);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to parse file');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      handleFileSelect(file);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    const file = e.dataTransfer.files[0];
+    if (file) {
+      handleFileSelect(file);
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+  };
+
+  const handleImport = async () => {
+    if (!preview || preview.validation.validRows.length === 0) {
+      setError('No valid data to import');
+      return;
+    }
+
+    setIsImporting(true);
+    setError(null);
+    setSuccess(null);
+    setImportProgress({ current: 0, total: preview.validation.validRows.length });
+
+    try {
+      let successCount = 0;
+      let errorCount = 0;
+
+      // Import in batches to avoid overwhelming the server
+      const batchSize = 5;
+      const batches = [];
+      
+      for (let i = 0; i < preview.validation.validRows.length; i += batchSize) {
+        batches.push(preview.validation.validRows.slice(i, i + batchSize));
+      }
+
+      for (const batch of batches) {
+        const promises = batch.map(async (row) => {
+          try {
+            const projectData = {
+              name: row.name,
+              description: row.description,
+              status: row.status || 0, // Default to Current
+              client: row.client || '',
+              location: row.location || '',
+              propertyType: row.propertyType || '',
+              projectArea: row.area,
+              priceStart: row.priceStart,
+              priceEnd: row.priceEnd,
+              priceCurrency: row.priceCurrency || 'EGP',
+              googleMapsUrl: row.googleMapsUrl || '',
+              startDate: row.startDate || '',
+              endDate: row.endDate || '',
+              isPublished: row.isPublished !== undefined ? row.isPublished : true,
+              isFeatured: row.isFeatured !== undefined ? row.isFeatured : false,
+              sortOrder: 0
+            };
+
+            const response = await projectsApi.createProject(projectData);
+            if (response.ok) {
+              successCount++;
+            } else {
+              errorCount++;
+              console.error(`Failed to import project "${row.name}":`, response.error?.message);
+            }
+          } catch (err) {
+            errorCount++;
+            console.error(`Failed to import project "${row.name}":`, err);
+          }
+        });
+
+        await Promise.all(promises);
+        setImportProgress(prev => ({ 
+          current: Math.min(prev.current + batch.length, prev.total), 
+          total: prev.total 
+        }));
+      }
+
+      if (successCount > 0) {
+        setSuccess(`Successfully imported ${successCount} projects${errorCount > 0 ? ` (${errorCount} failed)` : ''}`);
+        setTimeout(() => {
+          navigate('/admin/projects');
+        }, 2000);
+      } else {
+        setError('Failed to import any projects');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Import failed');
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
+  const handleDownloadTemplate = () => {
+    SpreadsheetImporter.downloadTemplate();
+  };
+
+  const handleReset = () => {
+    setSelectedFile(null);
+    setPreview(null);
+    setError(null);
+    setSuccess(null);
+    setImportProgress({ current: 0, total: 0 });
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  return (
+    <div style={{
+      minHeight: '100vh',
+      background: 'linear-gradient(135deg, #0f1115 0%, #1a1a1a 100%)',
+      color: '#ffffff',
+      padding: '40px 20px'
+    }}>
+      <div style={{ maxWidth: '1000px', margin: '0 auto' }}>
+        {/* Header */}
+        <div style={{ marginBottom: '30px' }}>
+          <h1 style={{
+            fontSize: '2.5rem',
+            fontWeight: '700',
+            color: '#d4af37',
+            marginBottom: '10px',
+            fontFamily: 'var(--font-serif)'
+          }}>
+            Import Projects
+          </h1>
+          <p style={{ color: '#cccccc', fontSize: '1.1rem' }}>
+            Bulk import projects from CSV or Excel files
+          </p>
+        </div>
+
+        {/* Template Download */}
+        <div style={{
+          background: 'rgba(255, 255, 255, 0.05)',
+          backdropFilter: 'blur(10px)',
+          borderRadius: '15px',
+          padding: '20px',
+          border: '1px solid rgba(255, 255, 255, 0.1)',
+          marginBottom: '30px'
+        }}>
+          <h3 style={{
+            fontSize: '1.2rem',
+            fontWeight: '600',
+            color: '#d4af37',
+            marginBottom: '10px'
+          }}>
+            📋 Download Template
+          </h3>
+          <p style={{ color: '#cccccc', fontSize: '0.9rem', marginBottom: '15px' }}>
+            Download our template file to see the required format and get started quickly.
+          </p>
+          <button
+            onClick={handleDownloadTemplate}
+            style={{
+              background: '#10b981',
+              color: '#ffffff',
+              border: 'none',
+              padding: '10px 20px',
+              borderRadius: '6px',
+              fontSize: '0.9rem',
+              fontWeight: '500',
+              cursor: 'pointer',
+              transition: 'all 0.2s ease'
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.background = '#059669';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = '#10b981';
+            }}
+          >
+            Download CSV Template
+          </button>
+        </div>
+
+        {/* File Upload */}
+        <div style={{
+          background: 'rgba(255, 255, 255, 0.05)',
+          backdropFilter: 'blur(10px)',
+          borderRadius: '15px',
+          padding: '30px',
+          border: '1px solid rgba(255, 255, 255, 0.1)',
+          marginBottom: '30px'
+        }}>
+          <h3 style={{
+            fontSize: '1.2rem',
+            fontWeight: '600',
+            color: '#d4af37',
+            marginBottom: '20px'
+          }}>
+            📁 Upload File
+          </h3>
+
+          <div
+            onDrop={handleDrop}
+            onDragOver={handleDragOver}
+            style={{
+              border: '2px dashed rgba(212, 175, 55, 0.3)',
+              borderRadius: '10px',
+              padding: '40px',
+              textAlign: 'center',
+              cursor: 'pointer',
+              transition: 'all 0.2s ease',
+              background: selectedFile ? 'rgba(212, 175, 55, 0.05)' : 'transparent'
+            }}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,.xlsx,.xls"
+              onChange={handleFileInputChange}
+              style={{ display: 'none' }}
+            />
+            
+            {isLoading ? (
+              <div>
+                <div style={{ fontSize: '2rem', marginBottom: '15px' }}>⏳</div>
+                <p style={{ color: '#d4af37', fontSize: '1.1rem' }}>Processing file...</p>
+              </div>
+            ) : selectedFile ? (
+              <div>
+                <div style={{ fontSize: '2rem', marginBottom: '15px' }}>✅</div>
+                <p style={{ color: '#10b981', fontSize: '1.1rem', fontWeight: '500' }}>
+                  {selectedFile.name}
+                </p>
+                <p style={{ color: '#cccccc', fontSize: '0.9rem' }}>
+                  {(selectedFile.size / 1024).toFixed(1)} KB
+                </p>
+              </div>
+            ) : (
+              <div>
+                <div style={{ fontSize: '2rem', marginBottom: '15px' }}>📤</div>
+                <p style={{ color: '#ffffff', fontSize: '1.1rem', fontWeight: '500' }}>
+                  Drop your file here or click to browse
+                </p>
+                <p style={{ color: '#cccccc', fontSize: '0.9rem' }}>
+                  Supports CSV and Excel files (.csv, .xlsx, .xls)
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Messages */}
+        {error && (
+          <div style={{
+            background: 'rgba(220, 38, 38, 0.1)',
+            border: '1px solid rgba(220, 38, 38, 0.3)',
+            borderRadius: '8px',
+            padding: '12px',
+            marginBottom: '20px',
+            color: '#fca5a5',
+            fontSize: '14px'
+          }}>
+            {error}
+          </div>
+        )}
+
+        {success && (
+          <div style={{
+            background: 'rgba(16, 185, 129, 0.1)',
+            border: '1px solid rgba(16, 185, 129, 0.3)',
+            borderRadius: '8px',
+            padding: '12px',
+            marginBottom: '20px',
+            color: '#6ee7b7',
+            fontSize: '14px'
+          }}>
+            {success}
+          </div>
+        )}
+
+        {/* Import Progress */}
+        {isImporting && (
+          <div style={{
+            background: 'rgba(255, 255, 255, 0.05)',
+            backdropFilter: 'blur(10px)',
+            borderRadius: '15px',
+            padding: '20px',
+            border: '1px solid rgba(255, 255, 255, 0.1)',
+            marginBottom: '20px'
+          }}>
+            <h3 style={{
+              fontSize: '1.1rem',
+              fontWeight: '600',
+              color: '#d4af37',
+              marginBottom: '15px'
+            }}>
+              Importing Projects...
+            </h3>
+            <div style={{
+              background: 'rgba(0, 0, 0, 0.3)',
+              borderRadius: '8px',
+              height: '8px',
+              marginBottom: '10px',
+              overflow: 'hidden'
+            }}>
+              <div style={{
+                background: '#d4af37',
+                height: '100%',
+                width: `${(importProgress.current / importProgress.total) * 100}%`,
+                transition: 'width 0.3s ease'
+              }} />
+            </div>
+            <p style={{ color: '#cccccc', fontSize: '0.9rem' }}>
+              {importProgress.current} of {importProgress.total} projects imported
+            </p>
+          </div>
+        )}
+
+        {/* Preview */}
+        {preview && (
+          <div style={{
+            background: 'rgba(255, 255, 255, 0.05)',
+            backdropFilter: 'blur(10px)',
+            borderRadius: '15px',
+            padding: '30px',
+            border: '1px solid rgba(255, 255, 255, 0.1)',
+            marginBottom: '30px'
+          }}>
+            <h3 style={{
+              fontSize: '1.2rem',
+              fontWeight: '600',
+              color: '#d4af37',
+              marginBottom: '20px'
+            }}>
+              📊 Import Preview
+            </h3>
+
+            {/* Summary */}
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+              gap: '15px',
+              marginBottom: '25px'
+            }}>
+              <div style={{
+                background: 'rgba(16, 185, 129, 0.1)',
+                border: '1px solid rgba(16, 185, 129, 0.3)',
+                borderRadius: '8px',
+                padding: '15px',
+                textAlign: 'center'
+              }}>
+                <div style={{ fontSize: '1.5rem', fontWeight: '700', color: '#10b981' }}>
+                  {preview.validRows}
+                </div>
+                <div style={{ fontSize: '0.8rem', color: '#6ee7b7' }}>Valid Rows</div>
+              </div>
+              
+              <div style={{
+                background: 'rgba(220, 38, 38, 0.1)',
+                border: '1px solid rgba(220, 38, 38, 0.3)',
+                borderRadius: '8px',
+                padding: '15px',
+                textAlign: 'center'
+              }}>
+                <div style={{ fontSize: '1.5rem', fontWeight: '700', color: '#ef4444' }}>
+                  {preview.invalidRows}
+                </div>
+                <div style={{ fontSize: '0.8rem', color: '#fca5a5' }}>Invalid Rows</div>
+              </div>
+              
+              <div style={{
+                background: 'rgba(107, 114, 128, 0.1)',
+                border: '1px solid rgba(107, 114, 128, 0.3)',
+                borderRadius: '8px',
+                padding: '15px',
+                textAlign: 'center'
+              }}>
+                <div style={{ fontSize: '1.5rem', fontWeight: '700', color: '#6b7280' }}>
+                  {preview.totalRows}
+                </div>
+                <div style={{ fontSize: '0.8rem', color: '#9ca3af' }}>Total Rows</div>
+              </div>
+            </div>
+
+            {/* Warnings */}
+            {preview.validation.warnings.length > 0 && (
+              <div style={{
+                background: 'rgba(245, 158, 11, 0.1)',
+                border: '1px solid rgba(245, 158, 11, 0.3)',
+                borderRadius: '8px',
+                padding: '12px',
+                marginBottom: '20px'
+              }}>
+                <h4 style={{ color: '#f59e0b', fontSize: '0.9rem', marginBottom: '8px' }}>⚠️ Warnings:</h4>
+                {preview.validation.warnings.map((warning, index) => (
+                  <p key={index} style={{ color: '#fbbf24', fontSize: '0.8rem', margin: '4px 0' }}>
+                    {warning}
+                  </p>
+                ))}
+              </div>
+            )}
+
+            {/* Preview Table */}
+            {preview.preview.length > 0 && (
+              <div style={{ marginBottom: '25px' }}>
+                <h4 style={{
+                  color: '#ffffff',
+                  fontSize: '1rem',
+                  marginBottom: '15px'
+                }}>
+                  Preview (first {preview.preview.length} valid rows):
+                </h4>
+                <div style={{
+                  background: 'rgba(0, 0, 0, 0.2)',
+                  borderRadius: '8px',
+                  overflow: 'hidden'
+                }}>
+                  <div style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
+                    gap: '1px',
+                    background: 'rgba(255, 255, 255, 0.1)'
+                  }}>
+                    {/* Header */}
+                    {['Name', 'Description', 'Client', 'Status', 'Location'].map((header) => (
+                      <div key={header} style={{
+                        background: 'rgba(212, 175, 55, 0.2)',
+                        padding: '10px',
+                        fontSize: '0.8rem',
+                        fontWeight: '600',
+                        color: '#d4af37'
+                      }}>
+                        {header}
+                      </div>
+                    ))}
+                    
+                    {/* Data rows */}
+                    {preview.preview.map((row, index) => (
+                      <React.Fragment key={index}>
+                        <div style={{
+                          background: 'rgba(0, 0, 0, 0.3)',
+                          padding: '8px',
+                          fontSize: '0.8rem',
+                          color: '#ffffff',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap'
+                        }}>
+                          {row.name}
+                        </div>
+                        <div style={{
+                          background: 'rgba(0, 0, 0, 0.3)',
+                          padding: '8px',
+                          fontSize: '0.8rem',
+                          color: '#cccccc',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap'
+                        }}>
+                          {row.description?.substring(0, 50)}...
+                        </div>
+                        <div style={{
+                          background: 'rgba(0, 0, 0, 0.3)',
+                          padding: '8px',
+                          fontSize: '0.8rem',
+                          color: '#cccccc'
+                        }}>
+                          {row.client || '-'}
+                        </div>
+                        <div style={{
+                          background: 'rgba(0, 0, 0, 0.3)',
+                          padding: '8px',
+                          fontSize: '0.8rem',
+                          color: '#cccccc'
+                        }}>
+                          {row.status || 'Current'}
+                        </div>
+                        <div style={{
+                          background: 'rgba(0, 0, 0, 0.3)',
+                          padding: '8px',
+                          fontSize: '0.8rem',
+                          color: '#cccccc'
+                        }}>
+                          {row.location || '-'}
+                        </div>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Invalid Rows */}
+            {preview.validation.invalidRows.length > 0 && (
+              <div style={{ marginBottom: '25px' }}>
+                <h4 style={{
+                  color: '#ef4444',
+                  fontSize: '1rem',
+                  marginBottom: '15px'
+                }}>
+                  ❌ Invalid Rows ({preview.validation.invalidRows.length}):
+                </h4>
+                <div style={{
+                  background: 'rgba(220, 38, 38, 0.1)',
+                  border: '1px solid rgba(220, 38, 38, 0.3)',
+                  borderRadius: '8px',
+                  padding: '15px',
+                  maxHeight: '200px',
+                  overflowY: 'auto'
+                }}>
+                  {preview.validation.invalidRows.slice(0, 5).map((invalidRow, index) => (
+                    <div key={index} style={{ marginBottom: '10px' }}>
+                      <div style={{ color: '#fca5a5', fontSize: '0.9rem', fontWeight: '500' }}>
+                        Row {invalidRow.row}: {invalidRow.data.name || 'Unnamed'}
+                      </div>
+                      <div style={{ color: '#f87171', fontSize: '0.8rem' }}>
+                        {invalidRow.errors.join(', ')}
+                      </div>
+                    </div>
+                  ))}
+                  {preview.validation.invalidRows.length > 5 && (
+                    <div style={{ color: '#f87171', fontSize: '0.8rem', fontStyle: 'italic' }}>
+                      ... and {preview.validation.invalidRows.length - 5} more
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Actions */}
+            <div style={{
+              display: 'flex',
+              gap: '15px',
+              justifyContent: 'flex-end',
+              flexWrap: 'wrap'
+            }}>
+              <button
+                onClick={handleReset}
+                style={{
+                  padding: '10px 20px',
+                  background: 'rgba(107, 114, 128, 0.2)',
+                  color: '#9ca3af',
+                  border: 'none',
+                  borderRadius: '6px',
+                  fontSize: '0.9rem',
+                  fontWeight: '500',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s ease'
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = 'rgba(107, 114, 128, 0.3)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = 'rgba(107, 114, 128, 0.2)';
+                }}
+              >
+                Reset
+              </button>
+              
+              <button
+                onClick={handleImport}
+                disabled={isImporting || preview.validRows === 0}
+                style={{
+                  padding: '10px 20px',
+                  background: isImporting || preview.validRows === 0 
+                    ? 'rgba(212, 175, 55, 0.3)' 
+                    : '#d4af37',
+                  color: '#000000',
+                  border: 'none',
+                  borderRadius: '6px',
+                  fontSize: '0.9rem',
+                  fontWeight: '600',
+                  cursor: isImporting || preview.validRows === 0 ? 'not-allowed' : 'pointer',
+                  transition: 'all 0.2s ease'
+                }}
+              >
+                {isImporting ? 'Importing...' : `Import ${preview.validRows} Projects`}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default AdminImportPage;

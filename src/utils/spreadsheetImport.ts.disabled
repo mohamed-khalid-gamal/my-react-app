@@ -1,0 +1,321 @@
+/**
+ * Spreadsheet Import Utilities
+ * Handles CSV and XLSX parsing, validation, and preview
+ */
+
+import Papa from 'papaparse';
+import * as XLSX from 'xlsx';
+import { SpreadsheetRow, ImportValidationResult, ImportPreviewResult, ProjectStatus } from '../types/api';
+
+export class SpreadsheetImporter {
+  private static readonly REQUIRED_FIELDS = ['name', 'description'];
+  private static readonly OPTIONAL_FIELDS = [
+    'client', 'area', 'googleMapsUrl', 'startDate', 'endDate', 
+    'status', 'propertyType', 'location', 'priceStart', 'priceEnd', 
+    'priceCurrency', 'isPublished', 'isFeatured'
+  ];
+
+  /**
+   * Parse CSV file
+   */
+  static async parseCSV(file: File): Promise<SpreadsheetRow[]> {
+    return new Promise((resolve, reject) => {
+      Papa.parse(file, {
+        header: true,
+        skipEmptyLines: true,
+        complete: (results) => {
+          if (results.errors.length > 0) {
+            reject(new Error(`CSV parsing error: ${results.errors[0].message}`));
+            return;
+          }
+          resolve(results.data as SpreadsheetRow[]);
+        },
+        error: (error) => {
+          reject(new Error(`CSV parsing error: ${error.message}`));
+        }
+      });
+    });
+  }
+
+  /**
+   * Parse XLSX file
+   */
+  static async parseXLSX(file: File): Promise<SpreadsheetRow[]> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      
+      reader.onload = (e) => {
+        try {
+          const data = new Uint8Array(e.target?.result as ArrayBuffer);
+          const workbook = XLSX.read(data, { type: 'array' });
+          const sheetName = workbook.SheetNames[0];
+          const worksheet = workbook.Sheets[sheetName];
+          const jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+          
+          if (jsonData.length < 2) {
+            reject(new Error('Excel file must have at least a header row and one data row'));
+            return;
+          }
+
+          const headers = jsonData[0] as string[];
+          const rows = jsonData.slice(1) as any[][];
+          
+          const result: SpreadsheetRow[] = rows.map((row, index) => {
+            const rowData: any = {};
+            headers.forEach((header, colIndex) => {
+              if (header && row[colIndex] !== undefined) {
+                rowData[header.trim()] = row[colIndex];
+              }
+            });
+            return rowData;
+          });
+
+          resolve(result);
+        } catch (error) {
+          reject(new Error(`Excel parsing error: ${error instanceof Error ? error.message : 'Unknown error'}`));
+        }
+      };
+
+      reader.onerror = () => {
+        reject(new Error('Failed to read Excel file'));
+      };
+
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  /**
+   * Parse spreadsheet file (CSV or XLSX)
+   */
+  static async parseFile(file: File): Promise<SpreadsheetRow[]> {
+    const fileType = file.type;
+    const fileName = file.name.toLowerCase();
+
+    if (fileType === 'text/csv' || fileName.endsWith('.csv')) {
+      return this.parseCSV(file);
+    } else if (
+      fileType === 'application/vnd.ms-excel' ||
+      fileType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+      fileName.endsWith('.xlsx') ||
+      fileName.endsWith('.xls')
+    ) {
+      return this.parseXLSX(file);
+    } else {
+      throw new Error('Unsupported file format. Please use CSV or Excel files.');
+    }
+  }
+
+  /**
+   * Validate spreadsheet data
+   */
+  static validateData(data: SpreadsheetRow[]): ImportValidationResult {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    const validRows: SpreadsheetRow[] = [];
+    const invalidRows: { row: number; data: SpreadsheetRow; errors: string[] }[] = [];
+
+    if (data.length === 0) {
+      errors.push('No data found in the file');
+      return { isValid: false, errors, warnings, validRows, invalidRows };
+    }
+
+    if (data.length > 1000) {
+      warnings.push(`Large file detected (${data.length} rows). Import may take some time.`);
+    }
+
+    data.forEach((row, index) => {
+      const rowErrors: string[] = [];
+      const rowNumber = index + 2; // +2 because we start from row 2 (after header)
+
+      // Check required fields
+      this.REQUIRED_FIELDS.forEach(field => {
+        if (!row[field] || String(row[field]).trim() === '') {
+          rowErrors.push(`Missing required field: ${field}`);
+        }
+      });
+
+      // Validate field types and formats
+      if (row.area && isNaN(Number(row.area))) {
+        rowErrors.push('Area must be a number');
+      }
+
+      if (row.priceStart && isNaN(Number(row.priceStart))) {
+        rowErrors.push('Price Start must be a number');
+      }
+
+      if (row.priceEnd && isNaN(Number(row.priceEnd))) {
+        rowErrors.push('Price End must be a number');
+      }
+
+      if (row.startDate && !this.isValidDate(row.startDate)) {
+        rowErrors.push('Start Date must be a valid date (YYYY-MM-DD format)');
+      }
+
+      if (row.endDate && !this.isValidDate(row.endDate)) {
+        rowErrors.push('End Date must be a valid date (YYYY-MM-DD format)');
+      }
+
+      if (row.status && !this.isValidStatus(row.status)) {
+        rowErrors.push('Status must be one of: Current, Future, Past');
+      }
+
+      if (row.googleMapsUrl && !this.isValidUrl(row.googleMapsUrl)) {
+        rowErrors.push('Google Maps URL must be a valid URL');
+      }
+
+      if (row.isPublished && !this.isValidBoolean(row.isPublished)) {
+        rowErrors.push('Is Published must be true or false');
+      }
+
+      if (row.isFeatured && !this.isValidBoolean(row.isFeatured)) {
+        rowErrors.push('Is Featured must be true or false');
+      }
+
+      if (rowErrors.length > 0) {
+        invalidRows.push({ row: rowNumber, data: row, errors: rowErrors });
+      } else {
+        // Normalize the data
+        const normalizedRow: SpreadsheetRow = {
+          ...row,
+          area: row.area ? Number(row.area) : undefined,
+          priceStart: row.priceStart ? Number(row.priceStart) : undefined,
+          priceEnd: row.priceEnd ? Number(row.priceEnd) : undefined,
+          startDate: row.startDate ? this.normalizeDate(row.startDate) : undefined,
+          endDate: row.endDate ? this.normalizeDate(row.endDate) : undefined,
+          status: row.status ? this.normalizeStatus(row.status) : undefined,
+          isPublished: row.isPublished ? this.normalizeBoolean(row.isPublished) : true,
+          isFeatured: row.isFeatured ? this.normalizeBoolean(row.isFeatured) : false
+        };
+        validRows.push(normalizedRow);
+      }
+    });
+
+    const isValid = invalidRows.length === 0;
+
+    if (validRows.length === 0) {
+      errors.push('No valid rows found');
+    }
+
+    return {
+      isValid,
+      errors,
+      warnings,
+      validRows,
+      invalidRows
+    };
+  }
+
+  /**
+   * Generate import preview
+   */
+  static generatePreview(data: SpreadsheetRow[], maxPreviewRows: number = 10): ImportPreviewResult {
+    const validation = this.validateData(data);
+    
+    return {
+      totalRows: data.length,
+      validRows: validation.validRows.length,
+      invalidRows: validation.invalidRows.length,
+      preview: validation.validRows.slice(0, maxPreviewRows),
+      validation
+    };
+  }
+
+  /**
+   * Download template CSV
+   */
+  static downloadTemplate(): void {
+    const headers = [
+      'name', 'description', 'client', 'area', 'googleMapsUrl', 
+      'startDate', 'endDate', 'status', 'propertyType', 'location', 
+      'priceStart', 'priceEnd', 'priceCurrency', 'isPublished', 'isFeatured'
+    ];
+
+    const sampleData = [
+      'Sample Project 1',
+      'This is a sample project description',
+      'Sample Client',
+      '1500',
+      'https://maps.google.com/example',
+      '2024-01-01',
+      '2024-12-31',
+      'Current',
+      'Residential',
+      'Cairo, Egypt',
+      '500000',
+      '800000',
+      'EGP',
+      'true',
+      'false'
+    ];
+
+    const csvContent = [headers, sampleData]
+      .map(row => row.map(field => `"${field}"`).join(','))
+      .join('\n');
+
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    link.setAttribute('href', url);
+    link.setAttribute('download', 'projects_template.csv');
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+
+  // Helper methods
+  private static isValidDate(dateString: any): boolean {
+    if (typeof dateString !== 'string') return false;
+    const date = new Date(dateString);
+    return !isNaN(date.getTime()) && dateString.match(/^\d{4}-\d{2}-\d{2}$/);
+  }
+
+  private static isValidStatus(status: any): boolean {
+    const validStatuses = ['Current', 'Future', 'Past', '0', '1', '2'];
+    return validStatuses.includes(String(status));
+  }
+
+  private static isValidUrl(url: any): boolean {
+    if (typeof url !== 'string') return false;
+    try {
+      new URL(url);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private static isValidBoolean(value: any): boolean {
+    const validBooleans = ['true', 'false', '1', '0', 'yes', 'no', 'y', 'n'];
+    return validBooleans.includes(String(value).toLowerCase());
+  }
+
+  private static normalizeDate(dateString: any): string {
+    if (typeof dateString === 'string') {
+      const date = new Date(dateString);
+      if (!isNaN(date.getTime())) {
+        return date.toISOString().split('T')[0];
+      }
+    }
+    return String(dateString);
+  }
+
+  private static normalizeStatus(status: any): string {
+    const statusMap: { [key: string]: string } = {
+      '0': 'Current',
+      '1': 'Future', 
+      '2': 'Past',
+      'current': 'Current',
+      'future': 'Future',
+      'past': 'Past'
+    };
+    return statusMap[String(status)] || String(status);
+  }
+
+  private static normalizeBoolean(value: any): boolean {
+    const trueValues = ['true', '1', 'yes', 'y'];
+    return trueValues.includes(String(value).toLowerCase());
+  }
+}
+
+export default SpreadsheetImporter;
